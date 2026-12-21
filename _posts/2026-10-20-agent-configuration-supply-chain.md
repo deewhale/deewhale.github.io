@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "Agent 配置的供应链安全：Skills、Hooks 与 MCP"
-description: "沿 Agent Skills 规范、Claude Code Hooks 与 Pi MCP v1.4.0 的真实加载与执行路径，系统拆解配置供应链的五类对象、分阶段触发语义、配置合并覆盖规则、三层证据模型及全生命周期审查方法。"
+description: "沿 Agent Skills 规范、宿主事件钩子与 Pi MCP v1.4.0 的加载与执行路径，系统拆解配置供应链的五类对象、分阶段触发语义、配置合并覆盖规则、三层证据模型及全生命周期审查方法。"
 image: /assets/images/posts/agent-configuration-supply-chain-mechanism.png
 image_alt: "配置来源经过加载解释抵达运行时执行，底部列出版本、行为指引、授权和隔离四类检查"
 date: 2026-10-20 09:42:17 +0800
@@ -15,7 +15,7 @@ tags: [AI Agent, Skills, MCP, Hooks, 供应链安全, Pi]
 
 由于文本配置与可执行代码打包在同一分发单元中，Agent 扩展在工程治理上与传统软件依赖具有同等的供应链属性。一次版本更新可能仅调整了一段提示词，也可能替换了下次会话就会自动拉起的脚本或服务进程。要建立有效的安全审查边界，仅核对包来源与版本号远远不够，必须沿着客户端的实际加载链路，厘清每一项配置**何时被读取、由哪一层触发、在合并覆盖后生效为何种定义，以及最终以何种进程与凭据权限执行**。
 
-本文结合三套公开规范与真实客户端实现——**Agent Skills 规范**、**Claude Code 的 Hooks 与权限体系**、以及 **Pi（v1.4.0）的内置 MCP 配置机制**，并参考公开配置扫描研究《Scanning the Harness: Configuration Exposures in AI Coding-Agent Supply Chains》（v3），系统梳理 Agent 配置供应链的对象分层、运行时链路与全生命周期审查方法。
+本文结合 Agent Skills 规范与 Pi（v1.4.0）的内置 MCP 配置机制，并以宿主事件钩子作为设计示例，参考公开配置扫描研究《Scanning the Harness: Configuration Exposures in AI Coding-Agent Supply Chains》（v3），梳理配置供应链的对象分层、运行链路与审查方法。
 
 ## 配置包内的五类对象与差异化执行路径
 
@@ -45,8 +45,8 @@ tags: [AI Agent, Skills, MCP, Hooks, 供应链安全, Pi]
           ├──▶ 路径 A：Agent Skills（分阶段读取 + 模型决策触发）
           │      名称/描述发现 ──▶ 激活读取 SKILL.md ──▶ 模型发起工具调用 ──▶ 执行 scripts/
           │
-          ├──▶ 路径 B：Claude Code Hooks（宿主事件确定性触发）
-          │      事件发生 (如 PostToolUse) ──▶ matcher 匹配 ("Write|Edit") ──▶ 宿主直接运行脚本
+          ├──▶ 路径 B：宿主事件钩子（由宿主事件确定性触发）
+          │      文件写入或编辑事件发生 ──▶ 配置规则匹配 ──▶ 宿主直接运行脚本
           │
           └──▶ 路径 C：MCP 服务（进程拉起 / 远端连接 + 工具发现）
                  读取合并 mcp.json ──▶ 启动 stdio 进程或连接远端 ──▶ 初始化/暴露工具 ──▶ 服务凭据执行
@@ -55,7 +55,7 @@ tags: [AI Agent, Skills, MCP, Hooks, 供应链安全, Pi]
 这三条链路在自动化程度与信任边界上逐级递进：
 
 1. **Agent Skills 的分阶段执行**：安装脚本并不等于立即执行。文件进入目录后，还需经历发现、激活阅读以及模型主动发起工具调用三个环节，最终能否执行仍受宿主工具授权机制约束。
-2. **Claude Code Hooks 的事件驱动执行**：Hook 将执行权直接绑定到宿主生命周期事件，不再需要模型在对话中显式决策。在 Claude Code 官方样例中，配置在 `PostToolUse` 事件下设置 `matcher: "Write|Edit"`，处理器指向项目内的 `.claude/hooks/check-style.sh`。每当发生文件写入或编辑操作，宿主便自动匹配事件并执行该脚本。将同一段脚本从“手动或按需调用”迁移到 Hook，改变的是触发的确定性与执行频率。同时，声明在 Skill 或子 Agent 内部的 Hook 会随其对应生命周期动态注册和移除，审查时必须连带核对注册位置与作用窗口。
+2. **宿主事件钩子的执行设计**：可以将脚本绑定到文件写入、编辑等生命周期事件，由宿主匹配配置后执行。此处是架构示例，不对应某个客户端的配置语法。审查时应核对事件注册位置、作用范围、脚本路径、注销时机与执行身份。
 3. **MCP 服务进程与间接依赖链**：MCP 把工具能力封装进独立服务进程。客户端按配置启动本地 stdio 服务或连接远端服务，完成协议初始化与工具发现后，才将模型请求路由至服务实现。本地 stdio 服务通常会继承启动进程的文件系统权限与环境变量；远端服务则使用其自身身份和令牌访问下游资源。更隐蔽的供应链环节在于间接依赖：如果 MCP 启动命令指向动态解析的最新包版本（例如未固定版本的包拉取命令），外层配置文件本身虽未修改，后续每次启动仍可能拉取到不同的服务代码。固定 Skill 仓库的提交哈希，并不会自动锁定其间接引用的 MCP 包与脚本第三方依赖。
 
 ![配置来源经过加载解释抵达运行时执行，底部列出版本、行为指引、授权和隔离四类检查](/assets/images/posts/agent-configuration-supply-chain-mechanism.png)
@@ -108,7 +108,7 @@ tags: [AI Agent, Skills, MCP, Hooks, 供应链安全, Pi]
 
 再进一步，即使在某客户端中将一个工具配置为 `hidden`（Pi 支持 `direct` 直接声明、`deferred` 经搜索加载、供脚本调用与 `hidden` 隐藏等暴露模式），这也仅仅改变了该客户端向模型呈现的工具入口，既没有修改后端服务的实际代码，也没有撤销对应服务凭据在其他客户端或脚本中的访问权限。Pi 的项目信任机制控制的是“是否加载项目配置”，而一旦工具被调用，实际访问能力依然由运行进程与服务凭据决定。
 
-同样的分层逻辑也体现在 **Claude Code 的权限模型**中。官方文档明确区分了**命令匹配规则**与**操作系统沙箱**：命令规则围绕调用字符串执行允许、拒绝或人工询问，属于文本模式匹配层；真正防止进程越权读写文件或访问外网的强制边界，必须依赖底层的沙箱隔离。仅通过命令规则拒绝某一种命令行拼写，无法阻止同一进程通过其他等效命令访问同一资源。
+权限审查需要区分命令匹配规则与操作系统沙箱。前者依据调用文本决定允许、拒绝或询问；后者限制进程实际能访问的文件与网络资源。文本规则无法独自阻止进程通过等效命令访问同一资源。
 
 因此，一次完整的权限审查应当遵循自上而下的三步顺序：**还原合并后的最终生效定义 → 核对工具与触发路径的可达性 → 核验进程、服务账号与底层沙箱允许触及的实际资源**。
 
@@ -153,5 +153,4 @@ tags: [AI Agent, Skills, MCP, Hooks, 供应链安全, Pi]
 
 - 《Scanning the Harness: Configuration Exposures in AI Coding-Agent Supply Chains》v3（2026 年 9 月修订）：公开仓库取样口径（3,171 个仓库、2,660 个 setup、511 个分发集合）、409 个（约 15.4%）预批准声明统计及 `find` 通配授权的实现层修正。
 - Agent Skills 规范：`SKILL.md`、`scripts/`、`references/`、`assets/` 的分阶段加载路径与实验字段 `allowed-tools` 说明。
-- Claude Code 官方文档《Hooks reference》与《Permissions》：`PostToolUse` 事件匹配、`Write|Edit` 样例，以及命令匹配规则与沙箱隔离的职责划分。
 - Pi（v1.4.0）官方文档《MCP Servers》与《Run Pi safely》：用户级与受信任项目级 `mcp.json` 的整体替换与 `toolExposure` 浅覆盖规则、暴露模式及进程凭据权限边界。

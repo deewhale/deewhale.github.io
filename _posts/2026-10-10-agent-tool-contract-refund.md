@@ -15,7 +15,7 @@ tags: [AI Agent, Tool Calling, MCP, API Design]
 
 Stripe 的 Refunds API 提供了清晰且公开的底层参照：每笔退款以原 `Charge` 或 `PaymentIntent` 为来源创建，支持在剩余可退额度内多次发起部分退款，返回具备独立标识与演进状态的 `Refund` 对象并提供专门查询入口；配合 Stripe API v1 的幂等机制，调用方可以在网络重试时保持请求身份一致。将这组支付能力封装为 Agent 工具时，工具契约必须完整保留对象关系、业务授权边界与状态机语义，而不能压缩为无状态的 `refund(order_id, amount) -> success`。
 
-本文基于 Stripe 公开接口、OpenAI function calling 参数绑定原则、MCP 工具规范以及 Anthropic 评测方法，从对象归属、三阶段接口拆分、意图与审批持久化、幂等键治理、超时不确定性处理、权威状态分级与结果评测七个维度，系统拆解资金写工具的架构设计。
+本文基于 Stripe 公开接口、OpenAI function calling 参数绑定原则以及 MCP 工具规范，从对象归属、三阶段接口拆分、意图与审批持久化、幂等键治理、超时不确定性处理、权威状态分级与结果评测七个维度，系统拆解资金写工具的架构设计。
 
 ## 一、对象边界与可信应用的授权归属
 
@@ -138,7 +138,7 @@ Stripe 的 `Refund` 对象本身包含 `pending`、`requires_action`、`succeede
 
 ## 六、以真实环境结果为核心的评测与渐进开放
 
-针对资金写工具的评测，必须严格区分“模型说了什么”与“真实系统发生了什么”。Anthropic 在 Agent 评测方法中明确将 **`transcript`（模型与工具的交互轨迹）** 与 **`outcome`（运行结束后外部环境中的真实状态）** 分离。对于退款工具而言，模型在对话中回复“已为您完成退款”仅属于 `transcript`；评测真正要核验的 `outcome`，是测试支付环境中是否存在一笔主体授权正确、金额精确且没有重复创建的 `Refund` 对象。
+针对资金写工具的评测，必须严格区分“模型说了什么”与“真实系统发生了什么”。评测设计应将 **`transcript`（交互轨迹）** 与 **`outcome`（外部环境中的最终状态）** 分开核验。对于退款工具而言，模型在对话中回复“已为您完成退款”仅属于 `transcript`；评测真正要核验的 `outcome`，是测试支付环境中是否存在一笔主体授权正确、金额精确且没有重复创建的 `Refund` 对象。
 
 完整的上线前回归测试集应成对覆盖正向路径与关键反例，并在每条用例结束后同时断言轨迹与真实环境状态：
 
@@ -157,4 +157,3 @@ Stripe 的 `Refund` 对象本身包含 `pending`、`requires_action`、`succeede
 - Stripe《Create a refund》《Retrieve a refund》《Idempotent requests》：退款对象创建、权威状态查询及 API v1 幂等键缓存与保留期语义。
 - Model Context Protocol《Tools》：工具协议层错误（`isError`）、行为提示（`idempotentHint`）与结构化业务返回的职责划分。
 - OpenAI Function Calling 指南：在已知订单 ID 等场景下由可信应用代码绑定上下文参数的设计原则。
-- Anthropic Agent 评测方法：交互轨迹（transcript）与环境结果（outcome）分离验证框架。

@@ -115,25 +115,24 @@ Paperclip 并不要求每个岗位维持常驻推理进程，而是通过两种�
 
 Agno 将单 Agent 的核心循环直接封装在 Python SDK 中：开发者声明模型、指令与工具集（函数、搜索、数据库或外部接口），由 SDK 驱动“模型决策工具调用 → 执行工具 → 回填观察结果 → 继续推理直至收敛”的标准循环。
 
-当组件需要被 Web 前端、业务后端或其他微服务调用时，只需将其注册到 **AgentOS**。在官方《Run Your First AgentOS》示例中，创建 `Agno Assist` 并暴露为服务的拓扑非常紧凑：
+当组件需要被 Web 前端、业务后端或其他微服务调用时，只需将其注册到 **AgentOS**。下面沿用 AgentOS 的注册结构，以调用方已配置好的 `model` 对象为例展示服务拓扑：
 
 ```python
 from agno.agent import Agent
 from agno.db.sqlite import SqliteDb
-from agno.models.anthropic import Claude
 from agno.os import AgentOS
 
 db = SqliteDb(db_file="agno.db")
 agent = Agent(
     name="Agno Assist",
-    model=Claude(id="claude-sonnet-4-5"),
+    model=model,  # 调用方预先配置的模型实例
     db=db,
 )
 agent_os = AgentOS(agents=[agent], db=db)
 app = agent_os.get_app()
 ```
 
-在这段声明中，`Agent` 承载模型（如 `claude-sonnet-4-5`）与会话存储 `db` 的绑定，`AgentOS` 负责组件注册、运行 API 暴露、流式事件返回及会话延续，`get_app()` 输出标准服务端应用。与之配套的 **Control Plane** 是独立的网页操作入口：用户只需将自己部署的 AgentOS 地址接入 Control Plane，即可在界面中列出已注册的 Agent、Team 与 Workflow，发起调试并查看会话、知识库与追踪数据。所有计算与工具访问权限仍完全留在用户部署 AgentOS 的运行环境中。
+在这段声明中，`Agent` 承载模型实例与会话存储 `db` 的绑定，`AgentOS` 负责组件注册、运行 API 暴露、流式事件返回及会话延续，`get_app()` 输出标准服务端应用。与之配套的 **Control Plane** 是独立的网页操作入口：用户只需将自己部署的 AgentOS 地址接入 Control Plane，即可在界面中列出已注册的 Agent、Team 与 Workflow，发起调试并查看会话、知识库与追踪数据。所有计算与工具访问权限仍完全留在用户部署 AgentOS 的运行环境中。
 
 ### Team 与 Workflow：动态委托与确定性编排的分界
 
